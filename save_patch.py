@@ -267,16 +267,22 @@ old_cmd = """        auxCommand[cpu] = value;
         auxSpiData[cpu] = 0;"""
 new_cmd = """        auxCommand = value;
         auxAddress = 0;
-        // WREN/WRDI return zero; other command phases return 0xFF.
-        auxSpiData[cpu] = (value == 0x04 || value == 0x06) ? 0 : 0xFF;
+        // The DS gamecard backup EEPROM exposes RDSR status on the
+        // command transfer used by some games' one-byte status probes.
+        // Preserve the normal follow-up-byte path below for repeated reads.
+        uint8_t commandReply = 0xFF;
+        if (value == 0x04 || value == 0x06) commandReply = 0;
+        else if (value == 0x05)
+            commandReply = flashStatusRegister | (flashWriteEnable ? 0x02 : 0x00);
+        auxSpiData[cpu] = commandReply;
 
         // Log every command byte for the 8 KiB EEPROM, especially WREN/WRDI
         // and erase opcodes. This records the WEL state before the command acts.
         if (ndsSaveSize == 0x2000 && eepromDiagTransactions < 500) {
             char diag[128];
             snprintf(diag, sizeof(diag),
-                "EEPROM-DIAG CMD cpu=%u cmd=0x%02X WEL-before=%u",
-                cpu ? 1 : 0, value, flashWriteEnable ? 1 : 0);
+                "EEPROM-DIAG CMD cpu=%u cmd=0x%02X reply=0x%02X WEL-before=%u",
+                cpu ? 1 : 0, value, commandReply, flashWriteEnable ? 1 : 0);
             WriteLog(diag);
         }
 
