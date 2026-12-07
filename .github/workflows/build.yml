@@ -78,6 +78,12 @@ jobs:
               raise SystemExit("psp/main.cpp: expected one log writer match")
           data = data.replace(old_log, new_log, 1)
           data = data.replace("void WriteLog(char* msg)", "void WriteLog(const char* msg)", 1)
+          # Keep the legacy char* overload used by the upstream PSP GUI objects.
+          if "void WriteLog(char* msg) { WriteLog((const char*)msg); }" not in data:
+              match = re.search(r'void WriteLog\\(const char\\* msg\\)\\s*\\{.*?\\n\\}', data, flags=re.S)
+              if not match:
+                  raise SystemExit("Could not locate WriteLog definition for compatibility overload")
+              data = data[:match.end()] + "\\nvoid WriteLog(char* msg) { WriteLog((const char*)msg); }\\n" + data[match.end():]
           replace_once(
               r'ROM_CHOOSER\(\);\s*core = new Core\(rom_filename\);',
               'ROM_CHOOSER();\n  WriteLog("ROM chooser returned");\n'
