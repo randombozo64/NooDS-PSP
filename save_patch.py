@@ -347,7 +347,7 @@ if "EEPROM-DIAG RXREAD" not in memory:
         raise SystemExit("Could not find memory.cpp include block")
     memory = memory.replace(
         include_marker,
-        include_marker + '\\n#include <cstdio>\\nextern void WriteLog(const char *msg);\\nstatic unsigned int eepromDiagRxReads = 0;\\nstatic unsigned int eepromDiagCntReads = 0;',
+        include_marker + '\n#include <cstdio>\nextern void WriteLog(const char *msg);\nstatic unsigned int eepromDiagRxReads = 0;\nstatic unsigned int eepromDiagCntReads = 0;',
         1
     )
     rx0 = "data = core->cartridge.readAuxSpiData(0);"
