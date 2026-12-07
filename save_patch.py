@@ -100,9 +100,11 @@ if count != 1:
 # WREN (0x06) before WRITE (0x02), expose WEL in status bit 1, and clear WEL
 # after the write transaction completes.
 eeprom_read_marker = "                    case 0x03: // Read from memory\n                    {"
-eeprom_read_replacement = """                    case 0x05: // Read EEPROM status register
+eeprom_read_replacement = """                    case 0x05: // Read EEPROM status register (WIP=0, WEL=bit 1)
                     {
-                        auxSpiData[cpu] = 0x00;
+                        // EEPROM operations are synchronous here, so WIP stays clear.
+                        // Preserve WEL across chip-select transactions until WRITE completes.
+                        auxSpiData[cpu] = flashWriteEnable[cpu] ? 0x02 : 0x00;
                         break;
                     }
 
@@ -121,7 +123,7 @@ old_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveS
 
                             auxAddress[cpu]++;
                             auxSpiData[cpu] = 0;"""
-new_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveSize)
+new_eeprom_write = """                            if (flashWriteEnable[cpu] && auxAddress[cpu] < ndsSaveSize)
                             {
                                 ndsSave[auxAddress[cpu]] = value;
                                 ndsSaveDirty = true;
