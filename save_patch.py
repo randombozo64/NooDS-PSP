@@ -280,12 +280,16 @@ new_cmd = """        auxCommand = value;
             WriteLog(diag);
         }
 
-        if (!flashPowerDown) {
+        const bool isFlashSave = ndsSaveSize >= 0x40000;
+        // Release-from-deep-power-down must be accepted while the flash is asleep.
+        // EEPROM saves do not implement the flash power-down or chip-erase opcodes.
+        if (isFlashSave && flashPowerDown && value == 0xAB) {
+            flashPowerDown = false;
+        } else if (!flashPowerDown) {
             if (value == 0x06) flashWriteEnable = true;       // Write enable
             else if (value == 0x04) flashWriteEnable = false; // Write disable
-            else if (value == 0xB9) flashPowerDown = true;    // Deep power down
-            else if (value == 0xAB) flashPowerDown = false;   // Release power down
-            else if ((value == 0xC7 || value == 0x60) && flashWriteEnable) {
+            else if (isFlashSave && value == 0xB9) flashPowerDown = true; // Deep power down
+            else if (isFlashSave && (value == 0xC7 || value == 0x60) && flashWriteEnable) {
                 if (ndsSave && ndsSaveSize > 0) {
                     memset(ndsSave, 0xFF, ndsSaveSize * sizeof(uint8_t));
                     ndsSaveDirty = true;
@@ -302,7 +306,7 @@ old_guard = """    if (ndsSaveSize == 0) return;
 
     if (auxWriteCount[cpu] == 0)"""
 new_guard = """    if (ndsSaveSize == 0) return;
-    if (flashPowerDown && value != 0xAB) return;
+    if (flashPowerDown && ndsSaveSize >= 0x40000 && value != 0xAB) return;
 
     if (auxWriteCount == 0)"""
 if old_guard not in cpp:
