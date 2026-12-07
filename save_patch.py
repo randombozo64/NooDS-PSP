@@ -318,6 +318,18 @@ if core_marker not in main:
     raise SystemExit("Could not add New Super Mario Bros save-type detection")
 main = main.replace(core_marker, core_replacement, 1)
 
+# The ROM backup chip is one shared SPI device. Convert every remaining
+# upstream per-CPU protocol-state reference to the shared chip state after
+# applying the targeted replacements above. AUXSPICNT/AUXSPIDATA stay per CPU.
+cpp = cpp.replace("auxCommand[cpu]", "auxCommand")
+cpp = cpp.replace("auxAddress[cpu]", "auxAddress")
+cpp = cpp.replace("auxWriteCount[cpu]", "auxWriteCount")
+
+# Fail early if any stale array access survived the shared-state conversion.
+for stale in ("auxCommand[cpu]", "auxAddress[cpu]", "auxWriteCount[cpu]"):
+    if stale in cpp:
+        raise SystemExit(f"Unconverted shared cartridge SPI state: {stale}")
+
 cpp_path.write_text(cpp)
 h_path.write_text(header)
 main_path.write_text(main)
