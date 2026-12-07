@@ -1,0 +1,140 @@
+name: Build NooDS for PSP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      PSPDEV: /opt/pspdev
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl ca-certificates tar git
+
+      - name: Install PSPDEV
+        run: |
+          curl -fL https://github.com/pspdev/pspdev/releases/latest/download/pspdev-ubuntu-latest-x86_64.tar.gz -o pspdev.tar.gz
+          sudo mkdir -p /opt
+          sudo tar -xzf pspdev.tar.gz -C /opt
+          echo "PSPDEV=/opt/pspdev" >> "$GITHUB_ENV"
+          echo "/opt/pspdev/bin" >> "$GITHUB_PATH"
+          COMPILER=$(find /opt/pspdev -type f -name psp-g++ | head -n 1)
+          test -n "$COMPILER"
+          echo "$(dirname "$COMPILER")" >> "$GITHUB_PATH"
+
+      - name: Install PSPSDK libraries
+        run: |
+          psp-pacman -Sy --noconfirm
+          psp-pacman -S --noconfirm psp-libraries
+
+      - name: Fetch NooDS-PSP source
+        run: |
+          git clone --depth 1 https://github.com/Xiro28/NooDS-PSP.git upstream-noods
+          test -f upstream-noods/psp/Makefile
+          test -f upstream-noods/gpu_3d_renderer.cpp
+
+      - name: Fix DS 3D framebuffer format
+        working-directory: upstream-noods
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          changes = {
+              "gpu_3d_renderer.h": [
+                  ("uint16_t *getFramebuffer(int line);", "uint32_t *getFramebuffer(int line);"),
+                  ("uint16_t framebuffer[256 * 192 * 2] = {};", "uint32_t framebuffer[256 * 192] = {};"),
+              ],
+              "gpu_3d_renderer.cpp": [
+                  ("uint16_t *Gpu3DRenderer::getFramebuffer(int line)", "uint32_t *Gpu3DRenderer::getFramebuffer(int line)"),
+                  ("uint16_t *pixel = &framebuffer[line * 256 + i];", "uint32_t *pixel = &framebuffer[line * 256 + i];"),
+                  ("uint16_t *pixel = &framebuffer[line * 256 + x];", "uint32_t *pixel = &framebuffer[line * 256 + x];"),
+              ],
+
+          }
+          import re
+          main = Path("psp/main.cpp")
+          data = main.read_text()
+
+          def replace_once(pattern, repl, label):
+              global data
+              data, count = re.subn(pattern, repl, data, count=1)
+              if count != 1:
+                  raise SystemExit(f"psp/main.cpp: expected one {label} match, found {count}")
+
+          # Match whitespace flexibly: upstream has changed tabs to spaces.
+          old_log = 'fd = fopen("log.txt", "a");\n\tfprintf(fd, "%s\\n", msg);\n\tfclose(fd);'
+          new_log = 'fd = fopen("log.txt", "a");\n\tif (!fd) return;\n\tfprintf(fd, "%s\\n", msg);\n\tfclose(fd);'
+          if data.count(old_log) != 1:
+              raise SystemExit("psp/main.cpp: expected one log writer match")
+          data = data.replace(old_log, new_log, 1)
+          data = data.replace("void WriteLog(char* msg)", "void WriteLog(const char* msg)", 1)
+          replace_once(
+              r'ROM_CHOOSER\(\);\s*core = new Core\(rom_filename\);',
+              'ROM_CHOOSER();\n  WriteLog("ROM chooser returned");\n'
+              '  if (rom_filename[0] == 0) { WriteLog("No ROM selected"); sceKernelExitGame(); return 0; }\n'
+              '  FILE *romCheck = fopen(rom_filename, "rb");\n'
+              '  if (!romCheck) { WriteLog("ROM file could not be opened"); sceKernelExitGame(); return 0; }\n'
+              '  fclose(romCheck);\n  WriteLog("ROM file opened successfully");\n'
+              '  core = new Core(rom_filename);\n  WriteLog("Core constructor completed");',
+              "ROM startup diagnostics"
+          )
+          replace_once(
+              r'(?m)^(\s*)core->cartridge\.resizeNdsSave\(selectionToSize\(memory\)\);',
+              r'\1WriteLog("Entering emulation loop");\n\1core->cartridge.resizeNdsSave(selectionToSize(memory));',
+              "emulation-loop diagnostic"
+          )
+          replace_once(
+              r'while\s*\(running\)\s*\{\s*core->runFrame\(\);',
+              'bool firstFrame = true;\n    while (running) {\n        core->runFrame();\n'
+              '        if (firstFrame) { WriteLog("First emulation frame completed"); firstFrame = false; }\n'
+              '        static unsigned int diagnosticFrames = 0;\n'
+              '        if ((++diagnosticFrames % 120) == 0) { char status[96]; snprintf(status, sizeof(status), "Emulation frames completed: %u", diagnosticFrames); WriteLog((const char*)status); }',
+              "first-frame diagnostic"
+          )
+          replace_once(
+              r'if\s*\(pad\.Buttons\s*&\s*PSP_CTRL_HOME\)\s*\{\s*KILL_ME\(\);\s*sceKernelExitGame\(\);',
+              'if (pad.Buttons & PSP_CTRL_HOME) { KILL_ME(); if (core) { core->cartridge.writeSave(); WriteLog("Cartridge save flushed on exit"); } sceKernelExitGame();',
+              "save flush on exit"
+          )
+          main.write_text(data)
+
+          for filename, replacements in changes.items():
+              path = Path(filename)
+              data = path.read_text()
+              for old, new in replacements:
+                  count = data.count(old)
+                  if count != 1:
+                      raise SystemExit(f"{filename}: expected one match for {old!r}, found {count}")
+                  data = data.replace(old, new, 1)
+              path.write_text(data)
+          PY
+
+      - name: Install DS-inspired front end
+        run: python3 gui_patch.py upstream-noods
+
+      - name: Fix DS save-memory emulation
+        run: python3 save_patch.py upstream-noods
+
+      - name: Build NooDS
+        working-directory: upstream-noods/psp
+        run: |
+          make clean || true
+          make
+          test -s EBOOT.PBP
+
+      - name: Upload EBOOT.PBP
+        uses: actions/upload-artifact@v4
+        with:
+          name: NooDS-PSP-EBOOT
+          path: upstream-noods/psp/EBOOT.PBP
+          if-no-files-found: error
