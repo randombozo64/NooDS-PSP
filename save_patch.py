@@ -66,9 +66,10 @@ new_cnt = """    mask &= 0xE043;
                 flashWriteEnable ? 1 : 0);
             WriteLog(diag);
         }
-        if (auxCommand == 0x02 || auxCommand == 0x0A ||
-            auxCommand == 0xD8 || auxCommand == 0x20 ||
-            auxCommand == 0xDB)
+        if ((auxCommand == 0x02 && auxWriteCount > ((ndsSaveSize == 0x20000) ? 4 : 3)) ||
+            (auxCommand == 0x0A && auxWriteCount > 4) ||
+            ((auxCommand == 0xD8 || auxCommand == 0x20 || auxCommand == 0xDB) &&
+             auxWriteCount >= 4))
             flashWriteEnable = false;
         auxWriteCount = 0;
     }"""
@@ -107,11 +108,18 @@ if count != 1:
 # WREN (0x06) before WRITE (0x02), expose WEL in status bit 1, and clear WEL
 # after the write transaction completes.
 eeprom_read_marker = "                    case 0x03: // Read from memory\n                    {"
+# EEPROM address pins wrap over the physical save size on regular EEPROMs.
+old_eeprom_read = """                            auxSpiData[cpu] = (auxAddress < ndsSaveSize) ? ndsSave[auxAddress] : 0;"""
+new_eeprom_read = """                            auxSpiData[cpu] = ndsSave[auxAddress & (ndsSaveSize - 1)];"""
+if old_eeprom_read not in cpp:
+    raise SystemExit("Could not find EEPROM byte-read handler")
+cpp = cpp.replace(old_eeprom_read, new_eeprom_read, 1)
+
 eeprom_read_replacement = """                    case 0x01: // Write status register
                     {
                         // Accept BP/SRWD bits only when the shared WEL latch is set.
                         if (flashWriteEnable)
-                            flashStatusRegister = value & 0x8C;
+                            flashStatusRegister = value & 0x0C;
                         auxSpiData[cpu] = 0;
                         break;
                     }
@@ -127,9 +135,9 @@ eeprom_read_replacement = """                    case 0x01: // Write status regi
 if eeprom_read_marker not in cpp:
     raise SystemExit("Could not find 8KB EEPROM read-command handler")
 cpp = cpp.replace(eeprom_read_marker, eeprom_read_replacement, 1)
-# The 8 KiB DS EEPROM is a 32-byte-page device. EEPROM page writes wrap
-# within the addressed page; the upstream byte-linear increment breaks
-# games that erase/initialize save data by writing full pages.
+# Match the DS EEPROM address behaviour used by current melonDS: addresses
+# wrap across the whole EEPROM, and normal EEPROM data transfers increment
+# linearly (not within-page wrap).
 old_eeprom_write = """                            if (auxAddress < ndsSaveSize)
                             {
                                 ndsSave[auxAddress] = value;
@@ -138,18 +146,13 @@ old_eeprom_write = """                            if (auxAddress < ndsSaveSize)
 
                             auxAddress++;
                             auxSpiData[cpu] = 0;"""
-new_eeprom_write = """                            if (flashWriteEnable && auxAddress < ndsSaveSize)
+new_eeprom_write = """                            if (flashWriteEnable)
                             {
-                                ndsSave[auxAddress] = value;
+                                ndsSave[auxAddress & (ndsSaveSize - 1)] = value;
                                 ndsSaveDirty = true;
                             }
 
-                            if (ndsSaveSize == 0x2000) {
-                                // 8 KiB EEPROM page size is 32 bytes; wrap within this page.
-                                auxAddress = (auxAddress & ~0x1Fu) | ((auxAddress + 1) & 0x1Fu);
-                            } else {
-                                auxAddress++;
-                            }
+                            auxAddress++;
                             auxSpiData[cpu] = 0;"""
 if old_eeprom_write not in cpp:
     raise SystemExit("Could not find 8KB EEPROM byte-write handler")
@@ -261,7 +264,8 @@ cpp = cpp[:flash_start] + flash_case + cpp[flash_end:]
 # Handle single-byte commands at the command-byte boundary (CS must be asserted).
 old_cmd = """        auxCommand = value;
         auxAddress = 0;
-        auxSpiData[cpu] = 0;"""
+        // WREN/WRDI return zero; ordinary command phases return 0xFF.
+        auxSpiData[cpu] = (value == 0x04 || value == 0x06) ? 0 : 0xFF;"""
 new_cmd = """        auxCommand = value;
         auxAddress = 0;
         auxSpiData[cpu] = 0;
@@ -275,12 +279,6 @@ new_cmd = """        auxCommand = value;
                 cpu ? 1 : 0, value, flashWriteEnable ? 1 : 0);
             WriteLog(diag);
         }
-
-        // Compatibility path for titles that sample AUXSPIDATA immediately
-        // after RDSR (0x05), without clocking a separate dummy byte.
-        // Keep the normal dummy-byte response in the EEPROM command switch too.
-        if (!flashPowerDown && value == 0x05)
-            auxSpiData[cpu] = flashStatusRegister | (flashWriteEnable ? 0x02 : 0x00);
 
         if (!flashPowerDown) {
             if (value == 0x06) flashWriteEnable = true;       // Write enable
