@@ -102,7 +102,7 @@ if count != 1:
 eeprom_read_marker = "                    case 0x03: // Read from memory\n                    {"
 eeprom_read_replacement = """                    case 0x05: // Read EEPROM status register
                     {
-                        auxSpiData[cpu] = flashWriteEnable[cpu] ? 0x02 : 0x00;
+                        auxSpiData[cpu] = 0x00;
                         break;
                     }
 
@@ -121,7 +121,7 @@ old_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveS
 
                             auxAddress[cpu]++;
                             auxSpiData[cpu] = 0;"""
-new_eeprom_write = """                            if (flashWriteEnable[cpu] && auxAddress[cpu] < ndsSaveSize)
+new_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveSize)
                             {
                                 ndsSave[auxAddress[cpu]] = value;
                                 ndsSaveDirty = true;
