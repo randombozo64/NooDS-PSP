@@ -141,17 +141,6 @@ if old_eeprom_write not in cpp:
     raise SystemExit("Could not find 8KB EEPROM byte-write handler")
 cpp = cpp.replace(old_eeprom_write, new_eeprom_write, 1)
 
-# Also accept the DS EEPROM page-write opcode (0x0A) as a write command.
-# Some titles/libraries use it instead of the 0x02 page-program opcode.
-old_eeprom_page_write = """                    case 0x02: // Write to memory
-                    {"""
-new_eeprom_page_write = """                    case 0x02: // Write to memory
-                    case 0x0A: // EEPROM page write
-                    {"""
-if old_eeprom_page_write not in cpp:
-    raise SystemExit("Could not find EEPROM command switch")
-cpp = cpp.replace(old_eeprom_page_write, new_eeprom_page_write, 1)
-
 # Add SPI flash control/erase support while preserving the existing EEPROM handlers.
 flash_start = cpp.find("            case 0x40000: case 0x80000: case 0x100000: case 0x800000:")
 flash_end_match = re.search(
