@@ -80,6 +80,34 @@ cpp, count = re.subn(
 if count != 1:
     raise SystemExit("Could not replace empty resizeSave()")
 
+# The 8 KiB DS EEPROM is a 32-byte-page device. EEPROM page writes wrap
+# within the addressed page; the upstream byte-linear increment breaks
+# games that erase/initialize save data by writing full pages.
+old_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveSize)
+                            {
+                                ndsSave[auxAddress[cpu]] = value;
+                                ndsSaveDirty = true;
+                            }
+
+                            auxAddress[cpu]++;
+                            auxSpiData[cpu] = 0;"""
+new_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveSize)
+                            {
+                                ndsSave[auxAddress[cpu]] = value;
+                                ndsSaveDirty = true;
+                            }
+
+                            if (ndsSaveSize == 0x2000) {
+                                // 8 KiB EEPROM page size is 32 bytes; wrap within this page.
+                                auxAddress[cpu] = (auxAddress[cpu] & ~0x1Fu) | ((auxAddress[cpu] + 1) & 0x1Fu);
+                            } else {
+                                auxAddress[cpu]++;
+                            }
+                            auxSpiData[cpu] = 0;"""
+if old_eeprom_write not in cpp:
+    raise SystemExit("Could not find 8KB EEPROM byte-write handler")
+cpp = cpp.replace(old_eeprom_write, new_eeprom_write, 1)
+
 # Add SPI flash control/erase support while preserving the existing EEPROM handlers.
 flash_start = cpp.find("            case 0x40000: case 0x80000: case 0x100000: case 0x800000:")
 flash_end_match = re.search(
