@@ -51,12 +51,13 @@ new_cnt = """    mask &= 0xE043;
     uint16_t oldValue = auxSpiCnt[cpu];
     auxSpiCnt[cpu] = (auxSpiCnt[cpu] & ~mask) | (value & mask);
     if ((oldValue & BIT(6)) && !(auxSpiCnt[cpu] & BIT(6))) {
-        if (ndsSaveSize == 0x2000 && eepromDiagTransactions < 160) {
+        if (ndsSaveSize == 0x2000 && eepromDiagTransactions < 500) {
             char diag[128];
             snprintf(diag, sizeof(diag),
-                "EEPROM-DIAG tx=%u cpu=%u cmd=0x%02X bytes=%d addr=0x%04X",
+                "EEPROM-DIAG END tx=%u cpu=%u cmd=0x%02X bytes=%d addr=0x%04X WEL=%u",
                 ++eepromDiagTransactions, cpu ? 1 : 0, auxCommand[cpu],
-                auxWriteCount[cpu], (unsigned int)auxAddress[cpu]);
+                auxWriteCount[cpu], (unsigned int)auxAddress[cpu],
+                flashWriteEnable[cpu] ? 1 : 0);
             WriteLog(diag);
         }
         if (auxCommand[cpu] == 0x02 || auxCommand[cpu] == 0x0A ||
@@ -250,6 +251,16 @@ old_cmd = """        auxCommand[cpu] = value;
 new_cmd = """        auxCommand[cpu] = value;
         auxAddress[cpu] = 0;
         auxSpiData[cpu] = 0;
+
+        // Log every command byte for the 8 KiB EEPROM, especially WREN/WRDI
+        // and erase opcodes. This records the WEL state before the command acts.
+        if (ndsSaveSize == 0x2000 && eepromDiagTransactions < 500) {
+            char diag[128];
+            snprintf(diag, sizeof(diag),
+                "EEPROM-DIAG CMD cpu=%u cmd=0x%02X WEL-before=%u",
+                cpu ? 1 : 0, value, flashWriteEnable[cpu] ? 1 : 0);
+            WriteLog(diag);
+        }
 
         if (!flashPowerDown[cpu]) {
             if (value == 0x06) flashWriteEnable[cpu] = true;       // Write enable
