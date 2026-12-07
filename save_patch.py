@@ -11,6 +11,10 @@ h_path = root / "cartridge.h"
 cpp = cpp_path.read_text()
 header = h_path.read_text()
 
+# The added ROM-header detector uses memcmp in the public cartridge header.
+if "#include <cstring>" not in header:
+    header = "#include <cstring>\n" + header
+
 # Track the write-enable latch and deep-power-down state independently for ARM7/ARM9.
 if "flashWriteEnable[2]" not in header:
     marker = "uint8_t auxCommand[2] = {};"
