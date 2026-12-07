@@ -60,10 +60,10 @@ new_cnt = """    mask &= 0xE043;
         if (ndsSaveSize == 0x2000 && eepromDiagTransactions < 500) {
             char diag[128];
             snprintf(diag, sizeof(diag),
-                "EEPROM-DIAG END tx=%u cpu=%u cmd=0x%02X bytes=%d addr=0x%04X WEL=%u",
+                "EEPROM-DIAG END tx=%u cpu=%u cmd=0x%02X bytes=%d addr=0x%04X WEL=%u RX=0x%02X",
                 ++eepromDiagTransactions, cpu ? 1 : 0, auxCommand,
                 auxWriteCount, (unsigned int)auxAddress,
-                flashWriteEnable ? 1 : 0);
+                flashWriteEnable ? 1 : 0, auxSpiData[cpu]);
             WriteLog(diag);
         }
         if ((auxCommand == 0x02 && auxWriteCount > ((ndsSaveSize == 0x20000) ? 4 : 3)) ||
@@ -103,6 +103,25 @@ cpp, count = re.subn(
 )
 if count != 1:
     raise SystemExit("Could not replace empty resizeSave()")
+
+# Log non-command bytes clocked during 8 KiB EEPROM transactions.
+payload_diag = """    else
+    {
+        switch (ndsSaveSize)"""
+payload_diag_new = """    else
+    {
+        if (ndsSaveSize == 0x2000 && eepromDiagTransactions < 500) {
+            char diag[112];
+            snprintf(diag, sizeof(diag),
+                "EEPROM-DIAG TXBYTE cpu=%u cmd=0x%02X index=%d value=0x%02X",
+                cpu ? 1 : 0, auxCommand[cpu], auxWriteCount[cpu], value);
+            WriteLog(diag);
+        }
+        switch (ndsSaveSize)"""
+if "EEPROM-DIAG TXBYTE" not in cpp:
+    if payload_diag not in cpp:
+        raise SystemExit("Could not find SPI payload-byte location for diagnostics")
+    cpp = cpp.replace(payload_diag, payload_diag_new, 1)
 
 # Implement serial EEPROM write-enable/status behavior. Real SPI EEPROMs require
 # WREN (0x06) before WRITE (0x02), expose WEL in status bit 1, and clear WEL
@@ -318,6 +337,54 @@ new_guard = """    if (ndsSaveSize == 0) return;
 if old_guard not in cpp:
     raise SystemExit("Could not patch AUX SPI power-down guard")
 cpp = cpp.replace(old_guard, new_guard, 1)
+
+# Instrument the actual values the game reads from AUXSPIDATA/AUXSPICNT.
+memory_path = root / "memory.cpp"
+memory = memory_path.read_text()
+if "EEPROM-DIAG RXREAD" not in memory:
+    include_marker = "#include <cstring>"
+    if include_marker not in memory:
+        raise SystemExit("Could not find memory.cpp include block")
+    memory = memory.replace(
+        include_marker,
+        include_marker + '\\n#include <cstdio>\\nextern void WriteLog(const char *msg);\\nstatic unsigned int eepromDiagRxReads = 0;\\nstatic unsigned int eepromDiagCntReads = 0;',
+        1
+    )
+    rx0 = "data = core->cartridge.readAuxSpiData(0);"
+    rx1 = "data = core->cartridge.readAuxSpiData(1);"
+    rx0_new = rx0 + """
+                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagRxReads < 300) {
+                    char diag[96];
+                    snprintf(diag, sizeof(diag), "EEPROM-DIAG RXREAD cpu=0 value=0x%02X", (unsigned int)data);
+                    WriteLog(diag); eepromDiagRxReads++;
+                }"""
+    rx1_new = rx1 + """
+                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagRxReads < 300) {
+                    char diag[96];
+                    snprintf(diag, sizeof(diag), "EEPROM-DIAG RXREAD cpu=1 value=0x%02X", (unsigned int)data);
+                    WriteLog(diag); eepromDiagRxReads++;
+                }"""
+    if memory.count(rx0) != 1 or memory.count(rx1) != 1:
+        raise SystemExit("Could not locate both AUXSPIDATA read cases")
+    memory = memory.replace(rx0, rx0_new, 1).replace(rx1, rx1_new, 1)
+    cnt0 = "data = core->cartridge.readAuxSpiCnt(0);"
+    cnt1 = "data = core->cartridge.readAuxSpiCnt(1);"
+    cnt0_new = cnt0 + """
+                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagCntReads < 150) {
+                    char diag[96];
+                    snprintf(diag, sizeof(diag), "EEPROM-DIAG CNTREAD cpu=0 value=0x%04X", (unsigned int)data);
+                    WriteLog(diag); eepromDiagCntReads++;
+                }"""
+    cnt1_new = cnt1 + """
+                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagCntReads < 150) {
+                    char diag[96];
+                    snprintf(diag, sizeof(diag), "EEPROM-DIAG CNTREAD cpu=1 value=0x%04X", (unsigned int)data);
+                    WriteLog(diag); eepromDiagCntReads++;
+                }"""
+    if memory.count(cnt0) != 1 or memory.count(cnt1) != 1:
+        raise SystemExit("Could not locate both AUXSPICNT read cases")
+    memory = memory.replace(cnt0, cnt0_new, 1).replace(cnt1, cnt1_new, 1)
+memory_path.write_text(memory)
 
 # Select the known 8 KiB EEPROM profile for New Super Mario Bros. after its header is loaded.
 main_path = root / "psp/main.cpp"
