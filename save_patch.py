@@ -59,8 +59,9 @@ new_cnt = """    mask &= 0xE043;
                 auxWriteCount[cpu], (unsigned int)auxAddress[cpu]);
             WriteLog(diag);
         }
-        if (auxCommand[cpu] == 0x0A || auxCommand[cpu] == 0xD8 ||
-            auxCommand[cpu] == 0x20 || auxCommand[cpu] == 0xDB)
+        if (auxCommand[cpu] == 0x02 || auxCommand[cpu] == 0x0A ||
+            auxCommand[cpu] == 0xD8 || auxCommand[cpu] == 0x20 ||
+            auxCommand[cpu] == 0xDB)
             flashWriteEnable[cpu] = false;
         auxWriteCount[cpu] = 0;
     }"""
@@ -95,13 +96,13 @@ cpp, count = re.subn(
 if count != 1:
     raise SystemExit("Could not replace empty resizeSave()")
 
-# Implement the EEPROM status-register read used by New Super Mario Bros.
-# A synchronous emulated EEPROM has no outstanding write once the transaction ends,
-# so report WIP=0 and WEL=0 when the game polls command 0x05.
+# Implement serial EEPROM write-enable/status behavior. Real SPI EEPROMs require
+# WREN (0x06) before WRITE (0x02), expose WEL in status bit 1, and clear WEL
+# after the write transaction completes.
 eeprom_read_marker = "                    case 0x03: // Read from memory\n                    {"
 eeprom_read_replacement = """                    case 0x05: // Read EEPROM status register
                     {
-                        auxSpiData[cpu] = 0x00;
+                        auxSpiData[cpu] = flashWriteEnable[cpu] ? 0x02 : 0x00;
                         break;
                     }
 
@@ -120,7 +121,7 @@ old_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveS
 
                             auxAddress[cpu]++;
                             auxSpiData[cpu] = 0;"""
-new_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveSize)
+new_eeprom_write = """                            if (flashWriteEnable[cpu] && auxAddress[cpu] < ndsSaveSize)
                             {
                                 ndsSave[auxAddress[cpu]] = value;
                                 ndsSaveDirty = true;
