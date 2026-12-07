@@ -15,14 +15,15 @@ header = h_path.read_text()
 if "#include <cstring>" not in header:
     header = "#include <cstring>\n" + header
 
-# Track the write-enable latch and deep-power-down state independently for ARM7/ARM9.
-if "flashWriteEnable[2]" not in header:
+# The cartridge backup chip is a single shared device, so its write-enable
+# latch and status register are shared by ARM7 and ARM9.
+if "bool flashWriteEnable = false;" not in header:
     marker = "uint8_t auxCommand[2] = {};"
     if marker not in header:
         raise SystemExit("Could not find cartridge AUX SPI state")
     header = header.replace(
         marker,
-        marker + "\n        bool flashWriteEnable[2] = {};\n        bool flashPowerDown[2] = {};",
+        marker + "\n        bool flashWriteEnable = false;\n        uint8_t flashStatusRegister = 0;\n        bool flashPowerDown[2] = {};",
         1
     )
 
@@ -57,7 +58,7 @@ new_cnt = """    mask &= 0xE043;
                 "EEPROM-DIAG END tx=%u cpu=%u cmd=0x%02X bytes=%d addr=0x%04X WEL=%u",
                 ++eepromDiagTransactions, cpu ? 1 : 0, auxCommand[cpu],
                 auxWriteCount[cpu], (unsigned int)auxAddress[cpu],
-                flashWriteEnable[cpu] ? 1 : 0);
+                flashWriteEnable ? 1 : 0);
             WriteLog(diag);
         }
         if (auxCommand[cpu] == 0x02 || auxCommand[cpu] == 0x0A ||
@@ -101,11 +102,19 @@ if count != 1:
 # WREN (0x06) before WRITE (0x02), expose WEL in status bit 1, and clear WEL
 # after the write transaction completes.
 eeprom_read_marker = "                    case 0x03: // Read from memory\n                    {"
-eeprom_read_replacement = """                    case 0x05: // Read EEPROM status register (WIP=0, WEL=bit 1)
+eeprom_read_replacement = """                    case 0x01: // Write status register
+                    {
+                        // Accept BP/SRWD bits only when the shared WEL latch is set.
+                        if (flashWriteEnable)
+                            flashStatusRegister = value & 0x8C;
+                        auxSpiData[cpu] = 0;
+                        break;
+                    }
+
+                    case 0x05: // Read EEPROM status register (WIP=0, WEL=bit 1)
                     {
                         // EEPROM operations are synchronous here, so WIP stays clear.
-                        // Preserve WEL across chip-select transactions until WRITE completes.
-                        auxSpiData[cpu] = flashWriteEnable[cpu] ? 0x02 : 0x00;
+                        auxSpiData[cpu] = flashStatusRegister | (flashWriteEnable ? 0x02 : 0x00);
                         break;
                     }
 
