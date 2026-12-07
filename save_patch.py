@@ -275,7 +275,7 @@ new_cmd = """        auxCommand[cpu] = value;
         // after RDSR (0x05), without clocking a separate dummy byte.
         // Keep the normal dummy-byte response in the EEPROM command switch too.
         if (!flashPowerDown[cpu] && value == 0x05)
-            auxSpiData[cpu] = flashWriteEnable ? 0x02 : 0x00;
+            auxSpiData[cpu] = flashStatusRegister | (flashWriteEnable ? 0x02 : 0x00);
 
         if (!flashPowerDown[cpu]) {
             if (value == 0x06) flashWriteEnable = true;       // Write enable
