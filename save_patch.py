@@ -37,6 +37,13 @@ if "isNewSuperMarioBros()" not in header:
         1
     )
 
+# Add bounded EEPROM transaction diagnostics to the PSP log.
+if "EEPROM-DIAG" not in cpp:
+    include_marker = '#include "settings.h"'
+    if include_marker not in cpp:
+        raise SystemExit("Could not find cartridge.cpp include block")
+    cpp = cpp.replace(include_marker, include_marker + '\n#include <cstdio>\nextern void WriteLog(const char *msg);\nstatic unsigned int eepromDiagTransactions = 0; // EEPROM-DIAG', 1)
+
 # Reset the serial transaction counter when software releases chip select.
 old_cnt = """    mask &= 0xE043;
     auxSpiCnt[cpu] = (auxSpiCnt[cpu] & ~mask) | (value & mask);"""
