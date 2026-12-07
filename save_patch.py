@@ -15,17 +15,22 @@ header = h_path.read_text()
 if "#include <cstring>" not in header:
     header = "#include <cstring>\n" + header
 
-# The cartridge backup chip is a single shared device, so its write-enable
-# latch and status register are shared by ARM7 and ARM9.
-if "bool flashWriteEnable = false;" not in header:
-    marker = "uint8_t auxCommand[2] = {};"
-    if marker not in header:
-        raise SystemExit("Could not find cartridge AUX SPI state")
-    header = header.replace(
-        marker,
-        marker + "\n        bool flashWriteEnable = false;\n        uint8_t flashStatusRegister = 0;\n        bool flashPowerDown[2] = {};",
-        1
-    )
+# The cartridge has one shared serial backup chip. Its in-flight command,
+# address, byte count, write-enable latch, and power-down state are global.
+old_spi_state = """        uint8_t auxCommand[2] = {};
+        uint32_t auxAddress[2] = {};
+        int auxWriteCount[2] = {};"""
+new_spi_state = """        uint8_t auxCommand = {};
+        uint32_t auxAddress = 0;
+        int auxWriteCount = 0;
+        bool flashWriteEnable = false;
+        uint8_t flashStatusRegister = 0;
+        bool flashPowerDown = false;"""
+if old_spi_state in header:
+    header = header.replace(old_spi_state, new_spi_state, 1)
+elif "uint8_t auxCommand = {};" not in header:
+    raise SystemExit("Could not find cartridge AUX SPI state")
+
 
 # New Super Mario Bros. regional ROMs use an 8 KiB EEPROM save.
 if "isNewSuperMarioBros()" not in header:
@@ -56,16 +61,16 @@ new_cnt = """    mask &= 0xE043;
             char diag[128];
             snprintf(diag, sizeof(diag),
                 "EEPROM-DIAG END tx=%u cpu=%u cmd=0x%02X bytes=%d addr=0x%04X WEL=%u",
-                ++eepromDiagTransactions, cpu ? 1 : 0, auxCommand[cpu],
-                auxWriteCount[cpu], (unsigned int)auxAddress[cpu],
+                ++eepromDiagTransactions, cpu ? 1 : 0, auxCommand,
+                auxWriteCount, (unsigned int)auxAddress,
                 flashWriteEnable ? 1 : 0);
             WriteLog(diag);
         }
-        if (auxCommand[cpu] == 0x02 || auxCommand[cpu] == 0x0A ||
-            auxCommand[cpu] == 0xD8 || auxCommand[cpu] == 0x20 ||
-            auxCommand[cpu] == 0xDB)
+        if (auxCommand == 0x02 || auxCommand == 0x0A ||
+            auxCommand == 0xD8 || auxCommand == 0x20 ||
+            auxCommand == 0xDB)
             flashWriteEnable = false;
-        auxWriteCount[cpu] = 0;
+        auxWriteCount = 0;
     }"""
 if old_cnt not in cpp:
     raise SystemExit("Could not patch AUXSPICNT chip-select handling")
@@ -125,25 +130,25 @@ cpp = cpp.replace(eeprom_read_marker, eeprom_read_replacement, 1)
 # The 8 KiB DS EEPROM is a 32-byte-page device. EEPROM page writes wrap
 # within the addressed page; the upstream byte-linear increment breaks
 # games that erase/initialize save data by writing full pages.
-old_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveSize)
+old_eeprom_write = """                            if (auxAddress < ndsSaveSize)
                             {
-                                ndsSave[auxAddress[cpu]] = value;
+                                ndsSave[auxAddress] = value;
                                 ndsSaveDirty = true;
                             }
 
-                            auxAddress[cpu]++;
+                            auxAddress++;
                             auxSpiData[cpu] = 0;"""
-new_eeprom_write = """                            if (flashWriteEnable && auxAddress[cpu] < ndsSaveSize)
+new_eeprom_write = """                            if (flashWriteEnable && auxAddress < ndsSaveSize)
                             {
-                                ndsSave[auxAddress[cpu]] = value;
+                                ndsSave[auxAddress] = value;
                                 ndsSaveDirty = true;
                             }
 
                             if (ndsSaveSize == 0x2000) {
                                 // 8 KiB EEPROM page size is 32 bytes; wrap within this page.
-                                auxAddress[cpu] = (auxAddress[cpu] & ~0x1Fu) | ((auxAddress[cpu] + 1) & 0x1Fu);
+                                auxAddress = (auxAddress & ~0x1Fu) | ((auxAddress + 1) & 0x1Fu);
                             } else {
-                                auxAddress[cpu]++;
+                                auxAddress++;
                             }
                             auxSpiData[cpu] = 0;"""
 if old_eeprom_write not in cpp:
@@ -162,32 +167,32 @@ flash_end = flash_start + flash_end_match.start()
 
 flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x800000: // FLASH 256KB, 512KB, 1024KB, 8192KB
             {
-                switch (auxCommand[cpu])
+                switch (auxCommand)
                 {
                     case 0x03: // Read data bytes
                     {
-                        if (auxWriteCount[cpu] < 4) {
-                            auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);
+                        if (auxWriteCount < 4) {
+                            auxAddress |= value << ((3 - auxWriteCount) * 8);
                             auxSpiData[cpu] = 0;
                         } else {
-                            auxSpiData[cpu] = (auxAddress[cpu] < (uint32_t)ndsSaveSize) ? ndsSave[auxAddress[cpu]] : 0xFF;
-                            auxAddress[cpu]++;
+                            auxSpiData[cpu] = (auxAddress < (uint32_t)ndsSaveSize) ? ndsSave[auxAddress] : 0xFF;
+                            auxAddress++;
                         }
                         break;
                     }
 
                     case 0x0A: // Page program
                     {
-                        if (auxWriteCount[cpu] < 4) {
-                            auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);
+                        if (auxWriteCount < 4) {
+                            auxAddress |= value << ((3 - auxWriteCount) * 8);
                             auxSpiData[cpu] = 0;
                         } else {
-                            if (flashWriteEnable && auxAddress[cpu] < (uint32_t)ndsSaveSize) {
-                                ndsSave[auxAddress[cpu]] &= value;
+                            if (flashWriteEnable && auxAddress < (uint32_t)ndsSaveSize) {
+                                ndsSave[auxAddress] &= value;
                                 ndsSaveDirty = true;
                             }
                             // Serial flash page-program wraps within the current 256-byte page.
-                            auxAddress[cpu] = (auxAddress[cpu] & ~0xFFu) | ((auxAddress[cpu] + 1) & 0xFFu);
+                            auxAddress = (auxAddress & ~0xFFu) | ((auxAddress + 1) & 0xFFu);
                             auxSpiData[cpu] = 0;
                         }
                         break;
@@ -199,11 +204,11 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
 
                     case 0xD8: case 0x20: // Sector erase (4 KiB)
                     {
-                        if (auxWriteCount[cpu] < 4) {
-                            auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);
+                        if (auxWriteCount < 4) {
+                            auxAddress |= value << ((3 - auxWriteCount) * 8);
                             auxSpiData[cpu] = 0;
-                            if (auxWriteCount[cpu] == 3 && flashWriteEnable) {
-                                uint32_t base = auxAddress[cpu] & ~0xFFFu;
+                            if (auxWriteCount == 3 && flashWriteEnable) {
+                                uint32_t base = auxAddress & ~0xFFFu;
                                 if (base < (uint32_t)ndsSaveSize) {
                                     uint32_t bytes = (uint32_t)ndsSaveSize - base;
                                     if (bytes > 0x1000) bytes = 0x1000;
@@ -218,11 +223,11 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
 
                     case 0xDB: // 256-byte page erase (supported by some backup chips)
                     {
-                        if (auxWriteCount[cpu] < 4) {
-                            auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);
+                        if (auxWriteCount < 4) {
+                            auxAddress |= value << ((3 - auxWriteCount) * 8);
                             auxSpiData[cpu] = 0;
-                            if (auxWriteCount[cpu] == 3 && flashWriteEnable) {
-                                uint32_t base = auxAddress[cpu] & ~0xFFu;
+                            if (auxWriteCount == 3 && flashWriteEnable) {
+                                uint32_t base = auxAddress & ~0xFFu;
                                 if (base < (uint32_t)ndsSaveSize) {
                                     uint32_t bytes = (uint32_t)ndsSaveSize - base;
                                     if (bytes > 0x100) bytes = 0x100;
@@ -240,12 +245,12 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
                         break;
 
                     case 0x9F: // JEDEC ID (generic Macronix-compatible response)
-                        auxSpiData[cpu] = (auxWriteCount[cpu] == 1) ? 0xC2 :
-                                          (auxWriteCount[cpu] == 2) ? 0x20 : 0x13;
+                        auxSpiData[cpu] = (auxWriteCount == 1) ? 0xC2 :
+                                          (auxWriteCount == 2) ? 0x20 : 0x13;
                         break;
 
                     default:
-                        printf("Write to AUX SPI with unknown FLASH command: 0x%X\\n", auxCommand[cpu]);
+                        printf("Write to AUX SPI with unknown FLASH command: 0x%X\\n", auxCommand);
                         auxSpiData[cpu] = 0;
                         break;
                 }
@@ -254,11 +259,11 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
 cpp = cpp[:flash_start] + flash_case + cpp[flash_end:]
 
 # Handle single-byte commands at the command-byte boundary (CS must be asserted).
-old_cmd = """        auxCommand[cpu] = value;
-        auxAddress[cpu] = 0;
+old_cmd = """        auxCommand = value;
+        auxAddress = 0;
         auxSpiData[cpu] = 0;"""
-new_cmd = """        auxCommand[cpu] = value;
-        auxAddress[cpu] = 0;
+new_cmd = """        auxCommand = value;
+        auxAddress = 0;
         auxSpiData[cpu] = 0;
 
         // Log every command byte for the 8 KiB EEPROM, especially WREN/WRDI
@@ -274,14 +279,14 @@ new_cmd = """        auxCommand[cpu] = value;
         // Compatibility path for titles that sample AUXSPIDATA immediately
         // after RDSR (0x05), without clocking a separate dummy byte.
         // Keep the normal dummy-byte response in the EEPROM command switch too.
-        if (!flashPowerDown[cpu] && value == 0x05)
+        if (!flashPowerDown && value == 0x05)
             auxSpiData[cpu] = flashStatusRegister | (flashWriteEnable ? 0x02 : 0x00);
 
-        if (!flashPowerDown[cpu]) {
+        if (!flashPowerDown) {
             if (value == 0x06) flashWriteEnable = true;       // Write enable
             else if (value == 0x04) flashWriteEnable = false; // Write disable
-            else if (value == 0xB9) flashPowerDown[cpu] = true;    // Deep power down
-            else if (value == 0xAB) flashPowerDown[cpu] = false;   // Release power down
+            else if (value == 0xB9) flashPowerDown = true;    // Deep power down
+            else if (value == 0xAB) flashPowerDown = false;   // Release power down
             else if ((value == 0xC7 || value == 0x60) && flashWriteEnable) {
                 if (ndsSave && ndsSaveSize > 0) {
                     memset(ndsSave, 0xFF, ndsSaveSize * sizeof(uint8_t));
@@ -297,11 +302,11 @@ cpp = cpp.replace(old_cmd, new_cmd, 1)
 # Ignore SPI traffic while the emulated backup chip is in deep power-down, except release.
 old_guard = """    if (ndsSaveSize == 0) return;
 
-    if (auxWriteCount[cpu] == 0)"""
+    if (auxWriteCount == 0)"""
 new_guard = """    if (ndsSaveSize == 0) return;
-    if (flashPowerDown[cpu] && value != 0xAB) return;
+    if (flashPowerDown && value != 0xAB) return;
 
-    if (auxWriteCount[cpu] == 0)"""
+    if (auxWriteCount == 0)"""
 if old_guard not in cpp:
     raise SystemExit("Could not patch AUX SPI power-down guard")
 cpp = cpp.replace(old_guard, new_guard, 1)
