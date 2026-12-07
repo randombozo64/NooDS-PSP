@@ -51,6 +51,14 @@ new_cnt = """    mask &= 0xE043;
     uint16_t oldValue = auxSpiCnt[cpu];
     auxSpiCnt[cpu] = (auxSpiCnt[cpu] & ~mask) | (value & mask);
     if ((oldValue & BIT(6)) && !(auxSpiCnt[cpu] & BIT(6))) {
+        if (ndsSaveSize == 0x2000 && eepromDiagTransactions < 160) {
+            char diag[128];
+            snprintf(diag, sizeof(diag),
+                "EEPROM-DIAG tx=%u cpu=%u cmd=0x%02X bytes=%d addr=0x%04X",
+                ++eepromDiagTransactions, cpu ? 1 : 0, auxCommand[cpu],
+                auxWriteCount[cpu], (unsigned int)auxAddress[cpu]);
+            WriteLog(diag);
+        }
         if (auxCommand[cpu] == 0x0A || auxCommand[cpu] == 0xD8 ||
             auxCommand[cpu] == 0x20 || auxCommand[cpu] == 0xDB)
             flashWriteEnable[cpu] = false;
