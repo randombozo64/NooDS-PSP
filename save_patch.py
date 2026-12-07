@@ -64,7 +64,7 @@ new_cnt = """    mask &= 0xE043;
         if (auxCommand[cpu] == 0x02 || auxCommand[cpu] == 0x0A ||
             auxCommand[cpu] == 0xD8 || auxCommand[cpu] == 0x20 ||
             auxCommand[cpu] == 0xDB)
-            flashWriteEnable[cpu] = false;
+            flashWriteEnable = false;
         auxWriteCount[cpu] = 0;
     }"""
 if old_cnt not in cpp:
@@ -133,7 +133,7 @@ old_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveS
 
                             auxAddress[cpu]++;
                             auxSpiData[cpu] = 0;"""
-new_eeprom_write = """                            if (flashWriteEnable[cpu] && auxAddress[cpu] < ndsSaveSize)
+new_eeprom_write = """                            if (flashWriteEnable && auxAddress[cpu] < ndsSaveSize)
                             {
                                 ndsSave[auxAddress[cpu]] = value;
                                 ndsSaveDirty = true;
@@ -182,7 +182,7 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
                             auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);
                             auxSpiData[cpu] = 0;
                         } else {
-                            if (flashWriteEnable[cpu] && auxAddress[cpu] < (uint32_t)ndsSaveSize) {
+                            if (flashWriteEnable && auxAddress[cpu] < (uint32_t)ndsSaveSize) {
                                 ndsSave[auxAddress[cpu]] &= value;
                                 ndsSaveDirty = true;
                             }
@@ -194,7 +194,7 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
                     }
 
                     case 0x05: // Read status register: WIP is clear for synchronous operations; bit 1 is WEL
-                        auxSpiData[cpu] = flashWriteEnable[cpu] ? 0x02 : 0x00;
+                        auxSpiData[cpu] = flashWriteEnable ? 0x02 : 0x00;
                         break;
 
                     case 0xD8: case 0x20: // Sector erase (4 KiB)
@@ -202,7 +202,7 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
                         if (auxWriteCount[cpu] < 4) {
                             auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);
                             auxSpiData[cpu] = 0;
-                            if (auxWriteCount[cpu] == 3 && flashWriteEnable[cpu]) {
+                            if (auxWriteCount[cpu] == 3 && flashWriteEnable) {
                                 uint32_t base = auxAddress[cpu] & ~0xFFFu;
                                 if (base < (uint32_t)ndsSaveSize) {
                                     uint32_t bytes = (uint32_t)ndsSaveSize - base;
@@ -210,7 +210,7 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
                                     memset(&ndsSave[base], 0xFF, bytes);
                                     ndsSaveDirty = true;
                                 }
-                                flashWriteEnable[cpu] = false;
+                                flashWriteEnable = false;
                             }
                         }
                         break;
@@ -221,7 +221,7 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
                         if (auxWriteCount[cpu] < 4) {
                             auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);
                             auxSpiData[cpu] = 0;
-                            if (auxWriteCount[cpu] == 3 && flashWriteEnable[cpu]) {
+                            if (auxWriteCount[cpu] == 3 && flashWriteEnable) {
                                 uint32_t base = auxAddress[cpu] & ~0xFFu;
                                 if (base < (uint32_t)ndsSaveSize) {
                                     uint32_t bytes = (uint32_t)ndsSaveSize - base;
@@ -229,7 +229,7 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
                                     memset(&ndsSave[base], 0xFF, bytes);
                                     ndsSaveDirty = true;
                                 }
-                                flashWriteEnable[cpu] = false;
+                                flashWriteEnable = false;
                             }
                         }
                         break;
@@ -267,7 +267,7 @@ new_cmd = """        auxCommand[cpu] = value;
             char diag[128];
             snprintf(diag, sizeof(diag),
                 "EEPROM-DIAG CMD cpu=%u cmd=0x%02X WEL-before=%u",
-                cpu ? 1 : 0, value, flashWriteEnable[cpu] ? 1 : 0);
+                cpu ? 1 : 0, value, flashWriteEnable ? 1 : 0);
             WriteLog(diag);
         }
 
@@ -275,19 +275,19 @@ new_cmd = """        auxCommand[cpu] = value;
         // after RDSR (0x05), without clocking a separate dummy byte.
         // Keep the normal dummy-byte response in the EEPROM command switch too.
         if (!flashPowerDown[cpu] && value == 0x05)
-            auxSpiData[cpu] = flashWriteEnable[cpu] ? 0x02 : 0x00;
+            auxSpiData[cpu] = flashWriteEnable ? 0x02 : 0x00;
 
         if (!flashPowerDown[cpu]) {
-            if (value == 0x06) flashWriteEnable[cpu] = true;       // Write enable
-            else if (value == 0x04) flashWriteEnable[cpu] = false; // Write disable
+            if (value == 0x06) flashWriteEnable = true;       // Write enable
+            else if (value == 0x04) flashWriteEnable = false; // Write disable
             else if (value == 0xB9) flashPowerDown[cpu] = true;    // Deep power down
             else if (value == 0xAB) flashPowerDown[cpu] = false;   // Release power down
-            else if ((value == 0xC7 || value == 0x60) && flashWriteEnable[cpu]) {
+            else if ((value == 0xC7 || value == 0x60) && flashWriteEnable) {
                 if (ndsSave && ndsSaveSize > 0) {
                     memset(ndsSave, 0xFF, ndsSaveSize * sizeof(uint8_t));
                     ndsSaveDirty = true;
                 }
-                flashWriteEnable[cpu] = false;
+                flashWriteEnable = false;
             }
         }"""
 if old_cmd not in cpp:
