@@ -109,7 +109,7 @@ if count != 1:
 # after the write transaction completes.
 eeprom_read_marker = "                    case 0x03: // Read from memory\n                    {"
 # EEPROM address pins wrap over the physical save size on regular EEPROMs.
-old_eeprom_read = """                            auxSpiData[cpu] = (auxAddress < ndsSaveSize) ? ndsSave[auxAddress] : 0;"""
+old_eeprom_read = """                            auxSpiData[cpu] = (auxAddress[cpu] < ndsSaveSize) ? ndsSave[auxAddress[cpu]] : 0;"""
 new_eeprom_read = """                            auxSpiData[cpu] = ndsSave[auxAddress & (ndsSaveSize - 1)];"""
 if old_eeprom_read not in cpp:
     raise SystemExit("Could not find EEPROM byte-read handler")
@@ -138,13 +138,13 @@ cpp = cpp.replace(eeprom_read_marker, eeprom_read_replacement, 1)
 # Match the DS EEPROM address behaviour used by current melonDS: addresses
 # wrap across the whole EEPROM, and normal EEPROM data transfers increment
 # linearly (not within-page wrap).
-old_eeprom_write = """                            if (auxAddress < ndsSaveSize)
+old_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveSize)
                             {
-                                ndsSave[auxAddress] = value;
+                                ndsSave[auxAddress[cpu]] = value;
                                 ndsSaveDirty = true;
                             }
 
-                            auxAddress++;
+                            auxAddress[cpu]++;
                             auxSpiData[cpu] = 0;"""
 new_eeprom_write = """                            if (flashWriteEnable)
                             {
@@ -262,13 +262,13 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
 cpp = cpp[:flash_start] + flash_case + cpp[flash_end:]
 
 # Handle single-byte commands at the command-byte boundary (CS must be asserted).
-old_cmd = """        auxCommand = value;
-        auxAddress = 0;
-        // WREN/WRDI return zero; ordinary command phases return 0xFF.
-        auxSpiData[cpu] = (value == 0x04 || value == 0x06) ? 0 : 0xFF;"""
+old_cmd = """        auxCommand[cpu] = value;
+        auxAddress[cpu] = 0;
+        auxSpiData[cpu] = 0;"""
 new_cmd = """        auxCommand = value;
         auxAddress = 0;
-        auxSpiData[cpu] = 0;
+        // WREN/WRDI return zero; other command phases return 0xFF.
+        auxSpiData[cpu] = (value == 0x04 || value == 0x06) ? 0 : 0xFF;
 
         // Log every command byte for the 8 KiB EEPROM, especially WREN/WRDI
         // and erase opcodes. This records the WEL state before the command acts.
@@ -300,7 +300,7 @@ cpp = cpp.replace(old_cmd, new_cmd, 1)
 # Ignore SPI traffic while the emulated backup chip is in deep power-down, except release.
 old_guard = """    if (ndsSaveSize == 0) return;
 
-    if (auxWriteCount == 0)"""
+    if (auxWriteCount[cpu] == 0)"""
 new_guard = """    if (ndsSaveSize == 0) return;
     if (flashPowerDown && value != 0xAB) return;
 
