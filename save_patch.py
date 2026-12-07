@@ -95,6 +95,20 @@ cpp, count = re.subn(
 if count != 1:
     raise SystemExit("Could not replace empty resizeSave()")
 
+# Implement the EEPROM status-register read used by New Super Mario Bros.
+# A synchronous emulated EEPROM has no outstanding write once the transaction ends,
+# so report WIP=0 and WEL=0 when the game polls command 0x05.
+eeprom_read_marker = "                    case 0x03: // Read from memory\n                    {"
+eeprom_read_replacement = """                    case 0x05: // Read EEPROM status register
+                    {
+                        auxSpiData[cpu] = 0x00;
+                        break;
+                    }
+
+""" + eeprom_read_marker
+if eeprom_read_marker not in cpp:
+    raise SystemExit("Could not find 8KB EEPROM read-command handler")
+cpp = cpp.replace(eeprom_read_marker, eeprom_read_replacement, 1)
 # The 8 KiB DS EEPROM is a 32-byte-page device. EEPROM page writes wrap
 # within the addressed page; the upstream byte-linear increment breaks
 # games that erase/initialize save data by writing full pages.
