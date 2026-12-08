@@ -165,7 +165,7 @@ old_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveS
 
                             auxAddress[cpu]++;
                             auxSpiData[cpu] = 0;"""
-new_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveSize)
+new_eeprom_write = """                            if (flashWriteEnable && auxAddress[cpu] < ndsSaveSize)
                             {
                                 ndsSave[auxAddress[cpu]] = value;
                                 ndsSaveDirty = true;
@@ -286,10 +286,9 @@ old_cmd = """        auxCommand[cpu] = value;
         auxSpiData[cpu] = 0;"""
 new_cmd = """        auxCommand[cpu] = value;
         auxAddress[cpu] = 0;
-        // The DS gamecard backup EEPROM exposes RDSR status on the
-        // command transfer used by some games' one-byte status probes.
-        // Preserve the normal follow-up-byte path below for repeated reads.
-        uint8_t commandReply = 0;
+        // Match the DS cartridge SPI response: WREN/WRDI return zero;
+        // ordinary commands (READ/WRITE/RDSR/WRSR) return 0xFF on opcode.
+        uint8_t commandReply = (value == 0x04 || value == 0x06) ? 0x00 : 0xFF;
         auxSpiData[cpu] = commandReply;
 
         // Log every command byte for the 8 KiB EEPROM, especially WREN/WRDI
@@ -308,8 +307,8 @@ new_cmd = """        auxCommand[cpu] = value;
         if (isFlashSave && flashPowerDown && value == 0xAB) {
             flashPowerDown = false;
         } else if (!flashPowerDown) {
-            if (isFlashSave && value == 0x06) flashWriteEnable = true;       // Write enable
-            else if (isFlashSave && value == 0x04) flashWriteEnable = false; // Write disable
+            if (value == 0x06) flashWriteEnable = true;       // Write enable
+            else if (value == 0x04) flashWriteEnable = false; // Write disable
             else if (isFlashSave && value == 0xB9) flashPowerDown = true; // Deep power down
             else if (isFlashSave && (value == 0xC7 || value == 0x60) && flashWriteEnable) {
                 if (ndsSave && ndsSaveSize > 0) {
