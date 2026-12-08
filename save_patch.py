@@ -390,7 +390,7 @@ memory_path.write_text(memory)
 main_path = root / "psp/main.cpp"
 main = main_path.read_text()
 core_marker = 'core = new Core(rom_filename);'
-core_replacement = core_marker + "\n  char headerInfo[96];\n  snprintf(headerInfo, sizeof(headerInfo), \"NDS title: %.12s / game code: %.4s\", core->cartridge.getNdsGameTitle(), core->cartridge.getNdsGameCode());\n  WriteLog(headerInfo);\n  if (core->cartridge.isNewSuperMarioBros()) {\n      memory = 2;\n      WriteLog(\"Detected New Super Mario Bros: using 8KB EEPROM save\");\n  } else {\n      WriteLog(\"NSMB auto-detection did not match; keeping configured save size\");\n  }"
+core_replacement = core_marker + "\n  char headerInfo[96];\n  snprintf(headerInfo, sizeof(headerInfo), \"NDS title: %.12s / game code: %.4s\", core->cartridge.getNdsGameTitle(), core->cartridge.getNdsGameCode());\n  WriteLog(headerInfo);\n  if (core->cartridge.isNewSuperMarioBros()) {\n      memory = 2;\n      WriteLog(\"Detected New Super Mario Bros: using 8KB EEPROM save\");\n  } else if (memcmp(core->cartridge.getNdsGameCode(), \"ATRE\", 4) == 0) {\n      memory = 2;\n      WriteLog(\"Detected Tetris DS (ATRE): using 8KB EEPROM save\");\n  } else {\n      WriteLog(\"Known 8KB EEPROM title not detected; keeping configured save size\");\n  }"
 if core_marker not in main:
     raise SystemExit("Could not add New Super Mario Bros save-type detection")
 main = main.replace(core_marker, core_replacement, 1)
