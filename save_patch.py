@@ -391,6 +391,20 @@ if core_marker not in main:
     raise SystemExit("Could not add New Super Mario Bros save-type detection")
 main = main.replace(core_marker, core_replacement, 1)
 
+# Explicitly flush cartridge saves before the PSP exits. Core is heap-allocated
+# and the HOME handler exits the process directly, so Cartridge::~Cartridge()
+# cannot be relied on to call writeSave().
+home_exit = """\tif(pad.Buttons & PSP_CTRL_HOME){
+\t\tKILL_ME();"""
+home_exit_new = """\tif(pad.Buttons & PSP_CTRL_HOME){
+\t\tcore->cartridge.writeSave();
+\t\tKILL_ME();"""
+if home_exit in main:
+    main = main.replace(home_exit, home_exit_new, 1)
+elif "core->cartridge.writeSave();" not in main:
+    raise SystemExit("Could not add explicit save flush to PSP HOME exit")
+
+
 # Keep AUX SPI command/address/count state per CPU, matching upstream NooDS.
 
 cpp_path.write_text(cpp)
