@@ -3,7 +3,7 @@ name: Build NooDS for PSP
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [ ds-psp ]
 
 permissions:
   contents: read
