@@ -25,7 +25,9 @@ new_spi_state = """        uint8_t auxCommand[2] = {};
         int auxWriteCount[2] = {};
         bool flashWriteEnable = false;
         uint8_t flashStatusRegister = 0;
-        bool flashPowerDown = false;"""
+        bool flashPowerDown = false;
+        // EEPROM writes remain busy briefly after chip select is released.
+        uint8_t eepromBusyPolls = 0;"""
 if old_spi_state in header:
     header = header.replace(old_spi_state, new_spi_state, 1)
 elif "uint8_t auxCommand = {};" not in header:
@@ -66,11 +68,18 @@ new_cnt = """    mask &= 0xE043;
                 flashWriteEnable ? 1 : 0, auxSpiData[cpu]);
             WriteLog(diag);
         }
-        if ((auxCommand[cpu] == 0x02 && auxWriteCount[cpu] > ((ndsSaveSize == 0x20000) ? 4 : 3)) ||
-            (auxCommand[cpu] == 0x0A && auxWriteCount[cpu] > 4) ||
-            ((auxCommand[cpu] == 0xD8 || auxCommand[cpu] == 0x20 || auxCommand[cpu] == 0xDB) &&
-             auxWriteCount[cpu] >= 4))
+        if (auxCommand[cpu] == 0x02 &&
+            auxWriteCount[cpu] > ((ndsSaveSize == 0x20000) ? 4 : 3)) {
             flashWriteEnable = false;
+            // Model the EEPROM's post-write programming cycle. NSMB polls
+            // RDSR three times after each write: two busy observations, then ready.
+            if (ndsSaveSize == 0x2000)
+                eepromBusyPolls = 2;
+        } else if ((auxCommand[cpu] == 0x0A && auxWriteCount[cpu] > 4) ||
+                   ((auxCommand[cpu] == 0xD8 || auxCommand[cpu] == 0x20 || auxCommand[cpu] == 0xDB) &&
+                    auxWriteCount[cpu] >= 4)) {
+            flashWriteEnable = false;
+        }
         auxWriteCount[cpu] = 0;
     }"""
 if old_cnt not in cpp:
@@ -150,6 +159,12 @@ eeprom_read_replacement = """                    case 0x01: // Write status regi
                     {
                         // EEPROM operations are synchronous here, so WIP stays clear.
                         auxSpiData[cpu] = flashStatusRegister | (flashWriteEnable ? 0x02 : 0x00);
+                        if (ndsSaveSize == 0x2000 && eepromBusyPolls > 0) {
+                            auxSpiData[cpu] |= 0x01; // WIP
+                            eepromBusyPolls--;
+                        } else {
+                            auxSpiData[cpu] &= ~0x01;
+                        }
                         break;
                     }
 
@@ -298,6 +313,12 @@ new_cmd = """        auxCommand[cpu] = value;
         // forever. Return the current ready/WEL bits for this title's probe.
         if (value == 0x05 && isNewSuperMarioBros()) {
             commandReply = flashStatusRegister | (flashWriteEnable ? 0x02 : 0x00);
+            if (eepromBusyPolls > 0) {
+                commandReply |= 0x01; // WIP
+                eepromBusyPolls--;
+            } else {
+                commandReply &= ~0x01;
+            }
         }
         auxSpiData[cpu] = commandReply;
 
@@ -359,13 +380,13 @@ if "EEPROM-DIAG RXREAD" not in memory:
     rx0 = "data = core->cartridge.readAuxSpiData(0);"
     rx1 = "data = core->cartridge.readAuxSpiData(1);"
     rx0_new = rx0 + """
-                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagRxReads < 300) {
+                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagRxReads < 1200) {
                     char diag[96];
                     snprintf(diag, sizeof(diag), "EEPROM-DIAG RXREAD cpu=0 value=0x%02X", (unsigned int)data);
                     WriteLog(diag); eepromDiagRxReads++;
                 }"""
     rx1_new = rx1 + """
-                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagRxReads < 300) {
+                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagRxReads < 1200) {
                     char diag[96];
                     snprintf(diag, sizeof(diag), "EEPROM-DIAG RXREAD cpu=1 value=0x%02X", (unsigned int)data);
                     WriteLog(diag); eepromDiagRxReads++;
@@ -376,13 +397,13 @@ if "EEPROM-DIAG RXREAD" not in memory:
     cnt0 = "data = core->cartridge.readAuxSpiCnt(0);"
     cnt1 = "data = core->cartridge.readAuxSpiCnt(1);"
     cnt0_new = cnt0 + """
-                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagCntReads < 150) {
+                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagCntReads < 500) {
                     char diag[96];
                     snprintf(diag, sizeof(diag), "EEPROM-DIAG CNTREAD cpu=0 value=0x%04X", (unsigned int)data);
                     WriteLog(diag); eepromDiagCntReads++;
                 }"""
     cnt1_new = cnt1 + """
-                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagCntReads < 150) {
+                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagCntReads < 500) {
                     char diag[96];
                     snprintf(diag, sizeof(diag), "EEPROM-DIAG CNTREAD cpu=1 value=0x%04X", (unsigned int)data);
                     WriteLog(diag); eepromDiagCntReads++;
