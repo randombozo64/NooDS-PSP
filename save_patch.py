@@ -66,10 +66,14 @@ new_cnt = """    mask &= 0xE043;
                 flashWriteEnable ? 1 : 0, auxSpiData[cpu]);
             WriteLog(diag);
         }
-        if ((auxCommand[cpu] == 0x02 && auxWriteCount[cpu] > ((ndsSaveSize == 0x20000) ? 4 : 3)) ||
-            (auxCommand[cpu] == 0x0A && auxWriteCount[cpu] > 4) ||
-            ((auxCommand[cpu] == 0xD8 || auxCommand[cpu] == 0x20 || auxCommand[cpu] == 0xDB) &&
-             auxWriteCount[cpu] >= 4))
+        // DeSmuME-PSP's BackupDevice keeps the EEPROM WEL latch set until
+        // an explicit WRDI (0x04) or hardware reset. NSMB polls status after
+        // every write, so preserve that behavior for this 8KB EEPROM.
+        if (!isNewSuperMarioBros() &&
+            ((auxCommand[cpu] == 0x02 && auxWriteCount[cpu] > ((ndsSaveSize == 0x20000) ? 4 : 3)) ||
+             (auxCommand[cpu] == 0x0A && auxWriteCount[cpu] > 4) ||
+             ((auxCommand[cpu] == 0xD8 || auxCommand[cpu] == 0x20 || auxCommand[cpu] == 0xDB) &&
+              auxWriteCount[cpu] >= 4)))
             flashWriteEnable = false;
         auxWriteCount[cpu] = 0;
     }"""
@@ -139,8 +143,10 @@ eeprom_read_replacement = """                    case 0x01: // Write status regi
                         // Match the DS EEPROM status-register behavior: update once,
                         // preserve WIP, set BP/SRWD, and clear WEL after status write.
                         if (auxWriteCount[cpu] == 1) {
-                            flashStatusRegister = (flashStatusRegister & 0x01) | (value & 0x0C);
-                            flashWriteEnable = false;
+                            // DeSmuME-PSP models EEPROM protection bits and
+                            // leaves WEL set until an explicit write-disable.
+                            flashStatusRegister = value & 0xFC;
+                            if (!isNewSuperMarioBros()) flashWriteEnable = false;
                         }
                         auxSpiData[cpu] = 0;
                         break;
