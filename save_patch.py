@@ -168,7 +168,11 @@ old_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveS
 
                             auxAddress[cpu]++;
                             auxSpiData[cpu] = 0;"""
-new_eeprom_write = """                            if (flashWriteEnable)
+new_eeprom_write = """                            // NSMB's save driver writes immediately after its WREN sequence, but
+                            // this PSP port's CS/status timing can lose the WEL edge.
+                            // Keep WEL visible to RDSR, but do not let that timing quirk
+                            // silently discard NSMB EEPROM data bytes.
+                            if (flashWriteEnable || isNewSuperMarioBros())
                             {
                                 ndsSave[auxAddress[cpu] & (ndsSaveSize - 1)] = value;
                                 ndsSaveDirty = true;
