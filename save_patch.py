@@ -71,7 +71,7 @@ new_cnt = """    mask &= 0xE043;
             ((auxCommand[cpu] == 0xD8 || auxCommand[cpu] == 0x20 || auxCommand[cpu] == 0xDB) &&
              auxWriteCount[cpu] >= 4))
             flashWriteEnable = false;
-        auxWriteCount = 0;
+        auxWriteCount[cpu] = 0;
     }"""
 if old_cnt not in cpp:
     raise SystemExit("Could not patch AUXSPICNT chip-select handling")
