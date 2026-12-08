@@ -148,7 +148,7 @@ eeprom_read_replacement = """                    case 0x01: // Write status regi
                             flashStatusRegister = value & 0xFC;
                             if (!isNewSuperMarioBros()) flashWriteEnable = false;
                         }
-                        auxSpiData[cpu] = 0;
+                        auxSpiData[cpu] = value; // DeSmuME-PSP echoes the transmitted status byte
                         break;
                     }
 
@@ -163,6 +163,32 @@ eeprom_read_replacement = """                    case 0x01: // Write status regi
 if eeprom_read_marker not in cpp:
     raise SystemExit("Could not find 8KB EEPROM read-command handler")
 cpp = cpp.replace(eeprom_read_marker, eeprom_read_replacement, 1)
+
+# DeSmuME-PSP returns 0xFF while the two EEPROM address bytes are clocked.
+# The older NooDS path returned zero for both address bytes.
+old_eeprom_address_bytes = """                        if (auxWriteCount[cpu] < ((ndsSaveSize == 0x20000) ? 4 : 3))
+                        {
+                            // On writes 2-3, set the 2 byte address to read from (not EEPROM 128KB)
+                            // EEPROM 128KB uses a 3 byte address, so it's set on writes 2-4
+                            auxAddress[cpu] |= value << ((((ndsSaveSize == 0x20000) ? 3 : 2) - auxWriteCount[cpu]) * 8);
+                            auxSpiData[cpu] = 0;
+                        }"""
+new_eeprom_address_bytes = old_eeprom_address_bytes.replace("auxSpiData[cpu] = 0;", "auxSpiData[cpu] = 0xFF;")
+if cpp.count(old_eeprom_address_bytes) != 1:
+    raise SystemExit("Could not find EEPROM read-address bytes")
+cpp = cpp.replace(old_eeprom_address_bytes, new_eeprom_address_bytes, 1)
+
+old_eeprom_write_address = """                        if (auxWriteCount[cpu] < ((ndsSaveSize == 0x20000) ? 4 : 3))
+                        {
+                            // On writes 2-3, set the 2 byte address to write to (not EEPROM 128KB)
+                            // EEPROM 128KB uses a 3 byte address, so it's set on writes 2-4
+                            auxAddress[cpu] |= value << ((((ndsSaveSize == 0x20000) ? 3 : 2) - auxWriteCount[cpu]) * 8);
+                            auxSpiData[cpu] = 0;
+                        }"""
+new_eeprom_write_address = old_eeprom_write_address.replace("auxSpiData[cpu] = 0;", "auxSpiData[cpu] = 0xFF;")
+if cpp.count(old_eeprom_write_address) != 1:
+    raise SystemExit("Could not find EEPROM write-address bytes")
+cpp = cpp.replace(old_eeprom_write_address, new_eeprom_write_address, 1)
 # Match the DS EEPROM address behaviour used by current melonDS: addresses
 # wrap across the whole EEPROM, and normal EEPROM data transfers increment
 # linearly (not within-page wrap).
@@ -185,7 +211,7 @@ new_eeprom_write = """                            // NSMB's save driver writes i
                             }
 
                             auxAddress[cpu] = (auxAddress[cpu] + 1) & (ndsSaveSize - 1);
-                            auxSpiData[cpu] = 0;"""
+                            auxSpiData[cpu] = value;"""
 if old_eeprom_write not in cpp:
     raise SystemExit("Could not find 8KB EEPROM byte-write handler")
 cpp = cpp.replace(old_eeprom_write, new_eeprom_write, 1)
@@ -301,7 +327,7 @@ new_cmd = """        auxCommand[cpu] = value;
         auxAddress[cpu] = 0;
         // Match the DS cartridge SPI response: WREN/WRDI return zero;
         // ordinary commands (READ/WRITE/RDSR/WRSR) return 0xFF on opcode.
-        uint8_t commandReply = (value == 0x04 || value == 0x06) ? 0x00 : 0xFF;
+        uint8_t commandReply = 0xFF;
         // New Super Mario Bros. issues isolated one-byte RDSR (0x05) probes.
         // The first byte normally clocks out 0xFF, with status on a later byte,
         // but this title polls the first-byte result and otherwise sees WIP=1
