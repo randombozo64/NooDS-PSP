@@ -129,16 +129,19 @@ if "EEPROM-DIAG TXBYTE" not in cpp:
 eeprom_read_marker = "                    case 0x03: // Read from memory\n                    {"
 # EEPROM address pins wrap over the physical save size on regular EEPROMs.
 old_eeprom_read = """                            auxSpiData[cpu] = (auxAddress[cpu] < ndsSaveSize) ? ndsSave[auxAddress[cpu]] : 0;"""
-new_eeprom_read = """                            auxSpiData[cpu] = (auxAddress[cpu] < ndsSaveSize) ? ndsSave[auxAddress[cpu]] : 0;"""
+new_eeprom_read = """                            auxSpiData[cpu] = ndsSave[auxAddress[cpu] & (ndsSaveSize - 1)];"""
 if old_eeprom_read not in cpp:
     raise SystemExit("Could not find EEPROM byte-read handler")
 cpp = cpp.replace(old_eeprom_read, new_eeprom_read, 1)
 
 eeprom_read_replacement = """                    case 0x01: // Write status register
                     {
-                        // Accept BP/SRWD bits only when the shared WEL latch is set.
-                        if (flashWriteEnable)
-                            flashStatusRegister = value & 0x0C;
+                        // Match the DS EEPROM status-register behavior: update once,
+                        // preserve WIP, set BP/SRWD, and clear WEL after status write.
+                        if (auxWriteCount[cpu] == 1) {
+                            flashStatusRegister = (flashStatusRegister & 0x01) | (value & 0x0C);
+                            flashWriteEnable = false;
+                        }
                         auxSpiData[cpu] = 0;
                         break;
                     }
@@ -165,13 +168,13 @@ old_eeprom_write = """                            if (auxAddress[cpu] < ndsSaveS
 
                             auxAddress[cpu]++;
                             auxSpiData[cpu] = 0;"""
-new_eeprom_write = """                            if (flashWriteEnable && auxAddress[cpu] < ndsSaveSize)
+new_eeprom_write = """                            if (flashWriteEnable)
                             {
-                                ndsSave[auxAddress[cpu]] = value;
+                                ndsSave[auxAddress[cpu] & (ndsSaveSize - 1)] = value;
                                 ndsSaveDirty = true;
                             }
 
-                            auxAddress[cpu]++;
+                            auxAddress[cpu] = (auxAddress[cpu] + 1) & (ndsSaveSize - 1);
                             auxSpiData[cpu] = 0;"""
 if old_eeprom_write not in cpp:
     raise SystemExit("Could not find 8KB EEPROM byte-write handler")
