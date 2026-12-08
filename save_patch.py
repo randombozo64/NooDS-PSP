@@ -292,6 +292,13 @@ new_cmd = """        auxCommand[cpu] = value;
         // Match the DS cartridge SPI response: WREN/WRDI return zero;
         // ordinary commands (READ/WRITE/RDSR/WRSR) return 0xFF on opcode.
         uint8_t commandReply = (value == 0x04 || value == 0x06) ? 0x00 : 0xFF;
+        // New Super Mario Bros. issues isolated one-byte RDSR (0x05) probes.
+        // The first byte normally clocks out 0xFF, with status on a later byte,
+        // but this title polls the first-byte result and otherwise sees WIP=1
+        // forever. Return the current ready/WEL bits for this title's probe.
+        if (value == 0x05 && isNewSuperMarioBros()) {
+            commandReply = flashStatusRegister | (flashWriteEnable ? 0x02 : 0x00);
+        }
         auxSpiData[cpu] = commandReply;
 
         // Log every command byte for the 8 KiB EEPROM, especially WREN/WRDI
