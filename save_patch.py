@@ -380,13 +380,13 @@ if "EEPROM-DIAG RXREAD" not in memory:
     rx0 = "data = core->cartridge.readAuxSpiData(0);"
     rx1 = "data = core->cartridge.readAuxSpiData(1);"
     rx0_new = rx0 + """
-                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagRxReads < 1200) {
+                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagRxReads < 5000) {
                     char diag[96];
                     snprintf(diag, sizeof(diag), "EEPROM-DIAG RXREAD cpu=0 value=0x%02X", (unsigned int)data);
                     WriteLog(diag); eepromDiagRxReads++;
                 }"""
     rx1_new = rx1 + """
-                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagRxReads < 1200) {
+                if (core->cartridge.getNdsSaveSize() == 0x2000 && eepromDiagRxReads < 5000) {
                     char diag[96];
                     snprintf(diag, sizeof(diag), "EEPROM-DIAG RXREAD cpu=1 value=0x%02X", (unsigned int)data);
                     WriteLog(diag); eepromDiagRxReads++;
