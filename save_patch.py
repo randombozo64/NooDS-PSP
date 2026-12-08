@@ -48,7 +48,9 @@ if "EEPROM-DIAG" not in cpp:
     include_marker = '#include "settings.h"'
     if include_marker not in cpp:
         raise SystemExit("Could not find cartridge.cpp include block")
-    cpp = cpp.replace(include_marker, include_marker + '\n#include <cstdio>\nextern void WriteLog(const char *msg);\nstatic unsigned int eepromDiagTransactions = 0; // EEPROM-DIAG', 1)
+    cpp = cpp.replace(include_marker, include_marker + '\n#include <cstdio>\nextern void WriteLog(const char *msg);\nstatic unsigned int eepromDiagTransactions = 0; // EEPROM-DIAG
+static unsigned int eepromDiagWriteBytes = 0;
+static unsigned int eepromDiagReadBytes = 0;', 1)
 
 # Reset the serial transaction counter when software releases chip select.
 old_cnt = """    mask &= 0xE043;
@@ -133,7 +135,8 @@ if "EEPROM-DIAG TXBYTE" not in cpp:
 eeprom_read_marker = "                    case 0x03: // Read from memory\n                    {"
 # EEPROM address pins wrap over the physical save size on regular EEPROMs.
 old_eeprom_read = """                            auxSpiData[cpu] = (auxAddress[cpu] < ndsSaveSize) ? ndsSave[auxAddress[cpu]] : 0;"""
-new_eeprom_read = """                            auxSpiData[cpu] = ndsSave[auxAddress[cpu] & (ndsSaveSize - 1)];"""
+new_eeprom_read = """                            auxSpiData[cpu] = ndsSave[auxAddress[cpu] & (ndsSaveSize - 1)];
+                            eepromDiagReadBytes++;"""
 if old_eeprom_read not in cpp:
     raise SystemExit("Could not find EEPROM byte-read handler")
 cpp = cpp.replace(old_eeprom_read, new_eeprom_read, 1)
@@ -208,6 +211,7 @@ new_eeprom_write = """                            // NSMB's save driver writes i
                             {
                                 ndsSave[auxAddress[cpu] & (ndsSaveSize - 1)] = value;
                                 ndsSaveDirty = true;
+                                eepromDiagWriteBytes++;
                             }
 
                             auxAddress[cpu] = (auxAddress[cpu] + 1) & (ndsSaveSize - 1);
@@ -215,6 +219,33 @@ new_eeprom_write = """                            // NSMB's save driver writes i
 if old_eeprom_write not in cpp:
     raise SystemExit("Could not find 8KB EEPROM byte-write handler")
 cpp = cpp.replace(old_eeprom_write, new_eeprom_write, 1)
+
+# Write a compact diagnostic text file beside the .sav on normal HOME exit.
+diag_anchor = "    // Update the GBA save file if necessary"
+diag_block = """    // EEPROM-DIAG-FILE
+    if (ndsSaveSize == 0x2000 && ndsSave) {
+        FILE *diagFile = fopen((ndsSaveName + ".diag.txt").c_str(), "w");
+        if (diagFile) {
+            unsigned int nonFf = 0;
+            unsigned int signatures = 0;
+            for (int i = 0; i < ndsSaveSize; i++) {
+                if (ndsSave[i] != 0xFF) nonFf++;
+                if (i + 7 <= ndsSaveSize && memcmp(&ndsSave[i], "Mario2d", 7) == 0)
+                    signatures++;
+            }
+            fprintf(diagFile,
+                "size=%d write_bytes=%u read_bytes=%u non_ff_bytes=%u Mario2d_signatures=%u WEL=%u\\n",
+                ndsSaveSize, eepromDiagWriteBytes, eepromDiagReadBytes,
+                nonFf, signatures, flashWriteEnable ? 1 : 0);
+            fclose(diagFile);
+        }
+    }
+
+"""
+if "EEPROM-DIAG-FILE" not in cpp:
+    if diag_anchor not in cpp:
+        raise SystemExit("Could not find writeSave() location for diagnostic file")
+    cpp = cpp.replace(diag_anchor, diag_block + diag_anchor, 1)
 
 # Add SPI flash control/erase support while preserving the existing EEPROM handlers.
 flash_start = cpp.find("            case 0x40000: case 0x80000: case 0x100000: case 0x800000:")
