@@ -48,9 +48,7 @@ if "EEPROM-DIAG" not in cpp:
     include_marker = '#include "settings.h"'
     if include_marker not in cpp:
         raise SystemExit("Could not find cartridge.cpp include block")
-    cpp = cpp.replace(include_marker, include_marker + '\n#include <cstdio>\nextern void WriteLog(const char *msg);\nstatic unsigned int eepromDiagTransactions = 0; // EEPROM-DIAG
-static unsigned int eepromDiagWriteBytes = 0;
-static unsigned int eepromDiagReadBytes = 0;', 1)
+    cpp = cpp.replace(include_marker, include_marker + '\n#include <cstdio>\nextern void WriteLog(const char *msg);\nstatic unsigned int eepromDiagTransactions = 0; // EEPROM-DIAG\nstatic unsigned int eepromDiagWriteBytes = 0;\nstatic unsigned int eepromDiagReadBytes = 0;', 1)
 
 # Reset the serial transaction counter when software releases chip select.
 old_cnt = """    mask &= 0xE043;
