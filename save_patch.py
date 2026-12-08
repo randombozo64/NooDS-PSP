@@ -229,7 +229,7 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
                         if (auxWriteCount[cpu] < 4) {
                             auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);
                             auxSpiData[cpu] = 0;
-                            if (auxWriteCount == 3 && flashWriteEnable) {
+                            if (auxWriteCount[cpu] == 3 && flashWriteEnable) {
                                 uint32_t base = auxAddress[cpu] & ~0xFFFu;
                                 if (base < (uint32_t)ndsSaveSize) {
                                     uint32_t bytes = (uint32_t)ndsSaveSize - base;
@@ -248,7 +248,7 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
                         if (auxWriteCount[cpu] < 4) {
                             auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);
                             auxSpiData[cpu] = 0;
-                            if (auxWriteCount == 3 && flashWriteEnable) {
+                            if (auxWriteCount[cpu] == 3 && flashWriteEnable) {
                                 uint32_t base = auxAddress[cpu] & ~0xFFu;
                                 if (base < (uint32_t)ndsSaveSize) {
                                     uint32_t bytes = (uint32_t)ndsSaveSize - base;
@@ -267,12 +267,12 @@ flash_case = """            case 0x40000: case 0x80000: case 0x100000: case 0x80
                         break;
 
                     case 0x9F: // JEDEC ID (generic Macronix-compatible response)
-                        auxSpiData[cpu] = (auxWriteCount == 1) ? 0xC2 :
-                                          (auxWriteCount == 2) ? 0x20 : 0x13;
+                        auxSpiData[cpu] = (auxWriteCount[cpu] == 1) ? 0xC2 :
+                                          (auxWriteCount[cpu] == 2) ? 0x20 : 0x13;
                         break;
 
                     default:
-                        printf("Write to AUX SPI with unknown FLASH command: 0x%X\\n", auxCommand);
+                        printf("Write to AUX SPI with unknown FLASH command: 0x%X\\n", auxCommand[cpu]);
                         auxSpiData[cpu] = 0;
                         break;
                 }
