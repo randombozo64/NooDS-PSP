@@ -1,0 +1,64 @@
+name: Build Moonlight PSP EBOOT
+
+on:
+  push:
+    branches: [ android-psp-stream ]
+    paths:
+      - ".github/workflows/build-moonlight-psp.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      PSPDEV: /opt/pspdev
+    steps:
+      - name: Check out project branch
+        uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl ca-certificates tar git
+
+      - name: Install PSPDEV toolchain
+        run: |
+          curl -fL https://github.com/pspdev/pspdev/releases/latest/download/pspdev-ubuntu-latest-x86_64.tar.gz -o pspdev.tar.gz
+          sudo mkdir -p /opt
+          sudo tar -xzf pspdev.tar.gz -C /opt
+          echo "PSPDEV=/opt/pspdev" >> "$GITHUB_ENV"
+          echo "/opt/pspdev/bin" >> "$GITHUB_PATH"
+          COMPILER=$(find /opt/pspdev -type f -name psp-gcc | head -n 1)
+          test -n "$COMPILER"
+          echo "$(dirname "$COMPILER")" >> "$GITHUB_PATH"
+
+      - name: Install PSP SDK libraries
+        run: |
+          psp-pacman -Sy --noconfirm
+          psp-pacman -S --noconfirm psp-libraries
+
+      - name: Fetch Moonlight PSP v1.5.0
+        run: |
+          git clone --depth 1 --branch v1.5.0 https://github.com/k4idyn/Moonlight-PSP.git moonlight-psp
+          test -f moonlight-psp/Makefile
+          test -f moonlight-psp/moonlight_me_helper/main.c
+
+      - name: Build EBOOT and Media Engine helper
+        working-directory: moonlight-psp
+        run: |
+          make clean
+          make -j2 RETAIL_BUILD=1 PSP_HARDWARE_AVC=1 PSP_AVC_UNIFIED_MAIN_MODE=1 PSP_VIDEO_FEC_PERCENT=35 PSP_VIDEO_FEC_MIN_REQUIRED=1 PSP_AUDIO_PACKET_DURATION_MS=40
+          test -s EBOOT.PBP
+          test -s moonlight_me_helper/moonlight_me_helper.prx
+
+      - name: Upload PSP install files
+        uses: actions/upload-artifact@v4
+        with:
+          name: Moonlight-PSP-EBOOT-v1.5.0
+          path: |
+            moonlight-psp/EBOOT.PBP
+            moonlight-psp/moonlight_me_helper/moonlight_me_helper.prx
+          if-no-files-found: error
