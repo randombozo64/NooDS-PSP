@@ -5,7 +5,7 @@ This experiment is isolated on the `android-psp-stream` branch. It does not chan
 ## Components
 
 - Android host source: [Sunshine for Android](https://github.com/nanaoniiiii/sunshine), pinned to `v2026.12.10.2`.
-- PSP client source: [Moonlight PSP](https://github.com/k4idyn/Moonlight-PSP), pinned to `v1.5.0`.
+- PSP client source: [Moonlight PSP](https://github.com/k4idyn/Moonlight-PSP), pinned to the upstream v1.5.0 source commit `e5c5a0e1d2bc1d075160252ac1b3a637db2c716f`.
 
 Sunshine for Android captures the Android display, hardware-encodes the stream, and uses Shizuku for remote touch/mouse/keyboard input. Moonlight PSP receives the stream, decodes H.264 using the PSP's AVC hardware, and sends PSP controller input back to the host.
 
