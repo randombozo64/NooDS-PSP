@@ -42,7 +42,8 @@ jobs:
 
       - name: Fetch Moonlight PSP v1.5.0
         run: |
-          git clone --depth 1 --branch v1.5.0 https://github.com/k4idyn/Moonlight-PSP.git moonlight-psp
+          git clone --depth 1 https://github.com/k4idyn/Moonlight-PSP.git moonlight-psp
+          git -C moonlight-psp checkout --detach e5c5a0e1d2bc1d075160252ac1b3a637db2c716f
           test -f moonlight-psp/Makefile
           test -f moonlight-psp/moonlight_me_helper/main.c
 
